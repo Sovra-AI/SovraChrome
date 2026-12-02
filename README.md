@@ -1,12 +1,50 @@
-# Sovra for Chrome
+<div align="center">
 
-Let Sovra Harness work with the Chrome page you choose. It can read a snapshot, scroll, click a visible link or button, and fill an ordinary text field. Clicks and text entries appear in Chrome's side panel for your approval.
+<a href="https://github.com/Sovra-AI/SovraHarness"><img src="https://raw.githubusercontent.com/Sovra-AI/SovraHarness/main/crates/sovra-ui/assets/branding/sovra-logo.svg" alt="Sovra logo" width="72"></a>
+
+<h1>Sovra for Chrome</h1>
+
+<p><strong>Let Sovra read and work on the web page you choose.<br>Every click and every word it types waits for your approval in Chrome's side panel.</strong></p>
+
+<p>
+  <a href="https://github.com/Sovra-AI/SovraChrome/actions/workflows/test.yml"><img alt="Tests" src="https://github.com/Sovra-AI/SovraChrome/actions/workflows/test.yml/badge.svg"></a>
+  <img alt="Chrome 116 or newer" src="https://img.shields.io/badge/Chrome-116%2B-4285F4?logo=googlechrome&logoColor=white">
+  <img alt="Linux and macOS" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS-555">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+</p>
+
+<p>
+  <a href="#install-from-source">Install</a> ·
+  <a href="#what-sovra-can-do-on-a-page">What it can do</a> ·
+  <a href="#sharing-and-privacy">Privacy</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="docs/research.md">Design notes</a>
+</p>
+
+<img src="docs/images/review-action.png" alt="Chrome with a library page open and the Sovra side panel asking to replace the text in Search titles with botany, with Allow once and Decline buttons" width="860">
+
+<p><sub>Sovra asked to type “botany” into the page's search box. Nothing changes until you press <b>Allow once</b>.</sub></p>
+
+</div>
+
+## How it works
+
+<table>
+  <tr>
+    <td width="33%" valign="top"><b>1. Share one page</b><br>Open the side panel on a tab and press <b>Share this page</b>. Only that page is shared, and only until you stop.</td>
+    <td width="33%" valign="top"><b>2. Ask Sovra</b><br>In <a href="https://github.com/Sovra-AI/SovraHarness">Sovra Harness</a>, ask <i>“What can I do on this page?”</i> or <i>“Enter botany in the search field.”</i></td>
+    <td width="33%" valign="top"><b>3. Review each action</b><br>Reading and scrolling happen straight away. A click or a text entry shows in the panel first: <b>Allow once</b> or <b>Decline</b>.</td>
+  </tr>
+</table>
 
 ## Install from source
 
-Use desktop Chrome 116 or newer on Linux or macOS, Sovra Harness with **Connections → MCP servers**, Git and [uv](https://docs.astral.sh/uv/getting-started/installation/). The bridge uses a local Unix socket. Windows packaging is a future milestone.
+You need desktop Chrome 116 or newer on Linux or macOS, Sovra Harness with
+**Connections → MCP servers**, Git and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+Windows packaging is a future milestone.
 
-1. Clone the project into a directory you intend to keep. Install the Python environment and register the companion for your Chrome installation.
+1. Clone the project into a folder you intend to keep, install it, and register the
+   companion for your Chrome:
 
    ```sh
    git clone https://github.com/Sovra-AI/SovraChrome.git
@@ -15,49 +53,81 @@ Use desktop Chrome 116 or newer on Linux or macOS, Sovra Harness with **Connecti
    .venv/bin/python bridge/install.py
    ```
 
-   For Chromium, add `--browser chromium` to the installer command. The installer prints a JSON settings object with the exact local paths.
+   For Chromium, add `--browser chromium`. The installer prints a JSON settings object
+   with the exact local paths.
 
-2. In Sovra, open **Connections → Add MCP server → Paste settings** and paste that JSON. Choose **Run it** after reviewing the program. The connection should list four tools.
+2. In Sovra, open **Connections → Add MCP server → Paste settings** and paste that JSON.
+   Choose **Run it** after reviewing the program. The connection should list four tools.
 
-3. Visit `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select the cloned **extension** folder.
+3. Visit `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and
+   select the cloned **extension** folder.
 
-4. Open an ordinary web page, click **Sovra for Chrome** in the extensions menu or toolbar, then choose **Share this page**. The panel shows the shared origin when connected.
+4. Open an ordinary web page, click **Sovra for Chrome** in the extensions menu or
+   toolbar, then choose **Share this page**. The panel shows the shared address when
+   connected.
 
-5. Try asking Sovra, *“What can I do on this page?”* On a page with a labeled search field, try *“Enter botany in the search field.”* The panel shows the proposed value. **Allow once** applies it and **Decline** leaves the field alone.
+## What Sovra can do on a page
 
-## Browser tools
+<table>
+  <tr><th align="left">Tool</th><th align="left">What it does</th><th align="left">Asks first?</th></tr>
+  <tr><td><code>page_snapshot()</code></td><td>Returns the title, address, an excerpt of the text on screen, and up to 36 visible, labeled controls.</td><td>No</td></tr>
+  <tr><td><code>page_scroll(direction)</code></td><td>Scrolls up or down by 85% of the window.</td><td>No</td></tr>
+  <tr><td><code>page_click(ref)</code></td><td>Clicks one link or button. The panel shows where a link goes.</td><td><b>Yes</b></td></tr>
+  <tr><td><code>page_fill(ref, text)</code></td><td>Replaces the text in a text box, search box or text area, up to 2,000 characters.</td><td><b>Yes</b></td></tr>
+</table>
 
-| MCP tool | Behavior |
-| --- | --- |
-| `page_snapshot()` | Returns the title, origin, a bounded excerpt from text blocks intersecting the viewport, and up to 36 visible, labeled controls. |
-| `page_scroll(direction)` | Scrolls the page up or down by 85% of the viewport. |
-| `page_click(ref)` | Requests one click on a link or button. The panel shows link destinations. |
-| `page_fill(ref, text)` | Requests replacement of a text input, search input or textarea with up to 2,000 characters. |
+<details>
+<summary><b>Current coverage and limits</b></summary>
 
-References belong to the latest snapshot. After a scroll or accepted edit, take another snapshot. The starter supports the top document's ordinary HTML controls. Embedded frames, shadow-root controls, file inputs and password inputs are outside its current coverage. Sites that require trusted keyboard or pointer events may ignore DOM events.
+References belong to the latest snapshot. After a scroll or accepted edit, take another
+snapshot. The starter supports the top document's ordinary HTML controls. Embedded
+frames, shadow-root controls, file inputs and password inputs are outside its current
+coverage. Sites that require trusted keyboard or pointer events may ignore DOM events.
+
+</details>
 
 ## Sharing and privacy
 
-Only one page can be shared at a time. **Stop sharing**, closing the panel, changing tabs within its window, or navigating ends the session. After an approved link opens a new document, share the destination to continue. If the connection drops during an action, inspect the page before retrying.
+- **One page at a time.** **Stop sharing**, closing the panel, changing tabs within its
+  window, or navigating ends the session. After an approved link opens a new page, share
+  the destination to continue.
+- **Local first.** Snapshots go to the Sovra Harness process on your computer. Your Harness
+  settings decide which model receives them and how chat history is stored. A visible page
+  can contain sensitive information.
+- **Nothing kept.** The bridge keeps its live connection and control references in memory.
+  It has no telemetry and no browsing-history store. It talks to Chrome over a local Unix
+  socket.
 
-Snapshots go to the local Harness process. Your Harness settings determine which model receives the result and how chat history is stored. A visible page can contain sensitive information. The bridge keeps its live connection and control references in memory. It has no telemetry or browsing-history store.
+If the connection drops during an action, look at the page before retrying.
 
 ## Troubleshooting
 
-| Symptom | What to check |
-| --- | --- |
-| The panel asks you to click the toolbar icon | Open the extension from the toolbar on the desired HTTP(S) tab. Chrome restricts privileged pages and the Chrome Web Store. |
-| Chrome cannot reach the host | Rerun the installer with the Python interpreter in the project environment and the browser product you actually use. Reload the unpacked extension after editing its manifest. |
-| Chrome asks you to start the connection | Check for **Connected** and four tools in Sovra. After moving the checkout, rerun the installer and import the new program paths. |
-| Another page or server is connected | Stop sharing in the other panel or pause the duplicate MCP connection. Start one connection for the OS account. |
+<table>
+  <tr><th align="left">Symptom</th><th align="left">What to check</th></tr>
+  <tr><td>The panel asks you to click the toolbar icon</td><td>Open the extension from the toolbar on the HTTP(S) tab you want. Chrome restricts its own pages and the Chrome Web Store.</td></tr>
+  <tr><td>Chrome cannot reach the host</td><td>Rerun the installer with the Python interpreter in the project environment and the browser you actually use. Reload the unpacked extension after editing its manifest.</td></tr>
+  <tr><td>Chrome asks you to start the connection</td><td>Check for <b>Connected</b> and four tools in Sovra. After moving the checkout, rerun the installer and import the new program paths.</td></tr>
+  <tr><td>Another page or server is connected</td><td>Stop sharing in the other panel or pause the duplicate MCP connection. Start one connection for the OS account.</td></tr>
+</table>
 
-To remove the integration, remove its connection in Sovra and its extension in Chrome. Delete `ai.sovra.chrome.json` and `ai.sovra.chrome-host` from the browser's per-user `NativeMessagingHosts` directory. [Chrome host locations](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging#native-messaging-host-location)
+<details>
+<summary><b>Remove it</b></summary>
+
+Remove its connection in Sovra and its extension in Chrome. Delete `ai.sovra.chrome.json`
+and `ai.sovra.chrome-host` from the browser's per-user `NativeMessagingHosts` directory
+([Chrome host locations](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging#native-messaging-host-location)).
+
+</details>
 
 ## Development
 
-Edit the files in `extension/` and reload the extension at `chrome://extensions`. Restart its connection in Sovra after changing `bridge/`. The research note explains the transport choice, permission model, session lifetime and distribution tradeoffs. [Design and research](docs/research.md)
+Edit the files in `extension/` and reload the extension at `chrome://extensions`. Restart
+its connection in Sovra after changing `bridge/`. [Design and research](docs/research.md)
+explains the transport choice, permission model, session lifetime and distribution
+tradeoffs.
 
-Run the integration tests from the checkout. The browser test uses a temporary Chrome for Testing profile and per-test native host registration. On macOS, run the final command without the Linux virtual display wrapper (`xvfb-run -a`).
+The browser test uses a temporary Chrome for Testing profile and per-test native host
+registration. On macOS, run the last command without `xvfb-run -a`.
 
 ```sh
 uv sync --frozen
@@ -66,4 +136,6 @@ uv sync --frozen
 xvfb-run -a .venv/bin/python tests/browser.py
 ```
 
-Licensed under the [MIT License](LICENSE).
+## License
+
+[MIT](LICENSE).
