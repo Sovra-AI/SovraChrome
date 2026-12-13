@@ -1,5 +1,23 @@
-// Chrome copies this function into the top document's isolated extension world.
-export function pageCommand(token, command) {
+// Injected into the top document's isolated world. Keep this file free of
+// imports: Chrome copies the classic script in as a file, then calls
+// globalThis.sovraPageCommand.
+
+function sovraBlockReason(element) {
+  const auto = `${element.autocomplete || ""} ${element.name || ""} ${element.id || ""}`;
+  const type = String(element.type || "").toLowerCase();
+  if (element instanceof HTMLInputElement && type === "password") {
+    return "Sovra will not type a password. Type it yourself on the page.";
+  }
+  if (/(?:password|one-time-code)/i.test(auto)) {
+    return "Sovra will not type a password. Type it yourself on the page.";
+  }
+  if (/(?:cc-|card|cvv|cvc|payment|transaction-)/i.test(auto)) {
+    return "Sovra will not fill a payment field. Enter the card yourself on the page.";
+  }
+  return null;
+}
+
+function sovraPageCommand(token, command) {
   const key = Symbol.for("ai.sovra.chrome.page");
   const fail = (error) => ({error});
   if (command.action === "share") {
@@ -41,6 +59,14 @@ export function pageCommand(token, command) {
     return normalize(text);
   }
   function describe(element) {
+    const blocked = sovraBlockReason(element);
+    if (blocked) {
+      if (!element.isConnected || !visible(element)) return null;
+      const rect = element.getBoundingClientRect();
+      if (!inView(rect)) return null;
+      const reason = blocked.includes("payment") ? "payment" : "password";
+      return {kind: "blocked", reason, label: ""};
+    }
     if (!element.isConnected || element.matches(':disabled,[aria-disabled="true"]') || !visible(element)) return null;
     const rect = element.getBoundingClientRect();
     if (!inView(rect)) return null;
@@ -58,7 +84,7 @@ export function pageCommand(token, command) {
       kind = "button";
     } else if (element instanceof HTMLTextAreaElement ||
                (element instanceof HTMLInputElement && ["text", "search"].includes(element.type))) {
-      if (element.readOnly || /(?:password|one-time-code|cc-|transaction-)/i.test(element.autocomplete)) return null;
+      if (element.readOnly) return null;
       kind = "field";
     } else {
       return null;
@@ -91,7 +117,10 @@ export function pageCommand(token, command) {
       if (!info) continue;
       const ref = crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
       state.refs.set(ref, {element, info});
-      controls.push({ref, kind: info.kind, label: info.label});
+      const row = {ref, kind: info.kind};
+      if (info.kind === "blocked") row.reason = info.reason;
+      else row.label = info.label;
+      controls.push(row);
       if (controls.length === 36) break;
     }
     return {title: document.title.slice(0, 160), origin: location.origin, text: viewportText(), controls};
@@ -104,7 +133,10 @@ export function pageCommand(token, command) {
     return {moved: scrollY !== before};
   }
   const saved = state.refs.get(command.ref);
-  if (!saved || JSON.stringify(describe(saved.element)) !== JSON.stringify(saved.info)) {
+  if (!saved) return fail("That control changed. Take a new snapshot.");
+  const blocked = sovraBlockReason(saved.element);
+  if (blocked) return fail(blocked);
+  if (JSON.stringify(describe(saved.element)) !== JSON.stringify(saved.info)) {
     return fail("That control changed. Take a new snapshot.");
   }
   const {element, info} = saved;
@@ -114,7 +146,6 @@ export function pageCommand(token, command) {
     return fail("Invalid click request.");
   }
   if (command.phase === "preview") return info;
-  if (command.phase !== "apply") return fail("Review the action first.");
   state.refs.clear();
   if (command.action === "click") {
     element.click();
@@ -125,3 +156,6 @@ export function pageCommand(token, command) {
   }
   return {applied: true};
 }
+
+globalThis.sovraBlockReason = sovraBlockReason;
+globalThis.sovraPageCommand = sovraPageCommand;

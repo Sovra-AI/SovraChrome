@@ -34,7 +34,7 @@ class RegistrationTest(unittest.TestCase):
             no_server = subprocess.run([manifest["path"], origin], capture_output=True, env=env)
             size, = HEADER.unpack(no_server.stdout[:4])
             self.assertEqual(size, len(no_server.stdout) - 4)
-            self.assertIn("Harness Connections", json.loads(no_server.stdout[4:])["error"])
+            self.assertIn("Set up Chrome", json.loads(no_server.stdout[4:])["error"])
 
     def test_runtime_directory_rejects_public_and_symlink_paths(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -76,7 +76,7 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "Sharing ended"):
             await pending
         await attached
-        with self.assertRaisesRegex(ValueError, "Share this page"):
+        with self.assertRaisesRegex(ValueError, "Press Start"):
             await browser.call("snapshot")
         peer.close()
         await peer.wait_closed()

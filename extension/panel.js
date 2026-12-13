@@ -1,4 +1,9 @@
-import {pageCommand} from "./page.js";
+import {navigationEffect, userLaunch} from "./launch.js";
+
+const launch = userLaunch();
+if (launch.headless || !launch.visible || launch.browser !== "Google Chrome" || launch.openSourceFallback) {
+  throw new Error("Sovra only drives a visible Google Chrome window.");
+}
 
 const ui = Object.fromEntries([...document.querySelectorAll("[id]")].map(node => [node.id, node]));
 let sharing;
@@ -6,8 +11,14 @@ let sharing;
 async function runOnPage(session, command) {
   const target = {tabId: session.tabId};
   if (session.documentId) target.documentIds = [session.documentId];
+  await chrome.scripting.executeScript({
+    target, world: "ISOLATED", files: ["page.js"],
+  });
   const [injection] = await chrome.scripting.executeScript({
-    target, world: "ISOLATED", func: pageCommand, args: [session.token, command]
+    target,
+    world: "ISOLATED",
+    func: (token, command) => globalThis.sovraPageCommand(token, command),
+    args: [session.token, command],
   });
   if (!injection?.result || injection.result.error) {
     throw new Error(injection?.result?.error || "The shared document is unavailable.");
@@ -19,34 +30,38 @@ function end(session, message) {
   if (!session || sharing !== session) return;
   sharing = undefined;
   clearTimeout(session.connectTimer);
-  session.pending?.finish(false);
+  clearTimeout(session.loadTimer);
   session.port?.disconnect();
   if (session.documentId) runOnPage(session, {action: "stop"}).catch(() => {});
-  ui.review.hidden = true;
   ui.share.hidden = false;
   ui.stop.hidden = true;
   ui.origin.textContent = "";
   ui.status.textContent = message;
 }
 
-function review(session, request, control) {
-  const filling = request.action === "fill";
-  ui.summary.textContent = filling ? `Replace the text in “${control.label}” with the following?`
-    : `Click the ${control.kind} “${control.label}”?`;
-  ui.detail.textContent = filling ? request.text : control.destination || "";
-  ui.review.hidden = false;
-  ui.deny.focus();
-  return new Promise(resolve => {
-    const timer = setTimeout(() => finish(false), 45000);
-    function finish(accepted) {
+async function rebind(session) {
+  session.documentId = undefined;
+  const injection = await runOnPage(session, {action: "share"});
+  if (sharing !== session) return;
+  session.documentId = injection.documentId;
+  session.navigating = false;
+  ui.origin.textContent = injection.result.origin || "";
+  ui.status.textContent = "Working in Chrome";
+  session.loadWait?.();
+  session.loadWait = undefined;
+}
+
+function waitForPage(session) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      session.loadWait = undefined;
+      reject(new Error("The page took too long to open."));
+    }, 20000);
+    session.loadTimer = timer;
+    session.loadWait = () => {
       clearTimeout(timer);
-      session.pending = undefined;
-      ui.review.hidden = true;
-      ui.detail.textContent = "";
-      ui.summary.textContent = "";
-      resolve(accepted);
-    }
-    session.pending = {finish};
+      resolve();
+    };
   });
 }
 
@@ -59,31 +74,54 @@ async function onRequest(session, request) {
   if (request.ready === true && !session.ready) {
     session.ready = true;
     clearTimeout(session.connectTimer);
-    ui.status.textContent = "Sharing with Sovra";
+    ui.status.textContent = "Working in Chrome";
     return;
   }
   if (!session.ready || session.busy || typeof request.id !== "string" ||
-      !["snapshot", "scroll", "click", "fill"].includes(request.action)) {
-    end(session, "The bridge sent an unexpected message. Share again.");
+      !["snapshot", "scroll", "click", "fill", "open", "stop"].includes(request.action)) {
+    end(session, "The bridge sent an unexpected message. Start the task again.");
     return;
   }
   session.busy = true;
   let reply;
   try {
-    if (["click", "fill"].includes(request.action)) {
-      const preview = await runOnPage(session, {...request, phase: "preview"});
-      if (sharing !== session) return;
-      if (!await review(session, request, preview.result)) throw new Error("The action was declined or its review expired.");
+    if (request.action === "stop") {
+      reply = {id: request.id, result: {stopped: true}};
+      session.port.postMessage(reply);
+      end(session, "Stopped.");
+      return;
     }
-    if (sharing !== session) return;
-    const {result} = await runOnPage(session, {...request, phase: "apply"});
-    reply = {id: request.id, result};
+    if (session.navigating) throw new Error("The page is still opening.");
+    if (request.action === "open") {
+      const url = String(request.url || "");
+      if (!/^https?:\/\//.test(url) || url.length > 2000) throw new Error("Sovra only opens web pages.");
+      const pending = waitForPage(session);
+      session.navigating = true;
+      session.documentId = undefined;
+      await chrome.tabs.update(session.tabId, {url, active: true});
+      await chrome.windows.update(session.windowId, {focused: true});
+      await pending;
+      reply = {id: request.id, result: {opened: true}};
+    } else {
+      const {result} = await runOnPage(session, {...request, phase: "apply"});
+      reply = {id: request.id, result};
+    }
   } catch (error) {
-    reply = {id: request.id, error: error.message};
+    if (request.action === "click" && session.navigating) {
+      const started = Date.now();
+      while (sharing === session && session.navigating && Date.now() - started < 20000) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      reply = sharing === session && !session.navigating
+        ? {id: request.id, result: {applied: true, navigated: true}}
+        : {id: request.id, error: error.message};
+    } else {
+      reply = {id: request.id, error: error.message};
+    }
   } finally {
     session.busy = false;
   }
-  if (sharing === session) session.port.postMessage(reply);
+  if (sharing === session && reply) session.port.postMessage(reply);
 }
 
 async function share() {
@@ -97,7 +135,7 @@ async function share() {
     const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
     if (sharing !== session) return;
     if (!tab || !/^https?:\/\//.test(tab.url || "")) {
-      throw new Error("Open a web page and click the Sovra toolbar icon on that tab.");
+      throw new Error("Open a web page, then start the task from Sovra or press Start.");
     }
     session.tabId = tab.id;
     session.windowId = tab.windowId;
@@ -108,28 +146,30 @@ async function share() {
     session.port = chrome.runtime.connectNative("ai.sovra.chrome");
     session.port.onDisconnect.addListener(() => {
       const error = chrome.runtime.lastError;
-      end(session, error ? "Could not reach the native host. Check the installation and Harness connection." : "Sharing ended.");
+      end(session, error ? "Could not reach Sovra. Press Set up Chrome in Sovra, then start again." : "Stopped.");
     });
     session.port.onMessage.addListener(request => onRequest(session, request));
-    session.connectTimer = setTimeout(() => end(session, "Connection timed out. Start the bridge in Harness."), 5000);
+    session.connectTimer = setTimeout(() => end(session, "Connection timed out. Press Set up Chrome in Sovra."), 5000);
   } catch (error) {
     end(session, error.message);
   }
 }
 
 ui.share.addEventListener("click", share);
-ui.stop.addEventListener("click", () => end(sharing, "Sharing stopped."));
-ui.allow.addEventListener("click", () => sharing?.pending?.finish(true));
-ui.deny.addEventListener("click", () => sharing?.pending?.finish(false));
+ui.stop.addEventListener("click", () => end(sharing, "Stopped."));
 chrome.tabs.onActivated.addListener(({tabId, windowId}) => {
-  if (sharing?.windowId === windowId && sharing.tabId !== tabId) end(sharing, "Tab changed. Sharing stopped.");
+  if (sharing?.windowId === windowId && sharing.tabId !== tabId) end(sharing, "Tab changed. The task stopped.");
 });
 chrome.tabs.onRemoved.addListener(tabId => {
-  if (sharing?.tabId === tabId) end(sharing, "Tab closed. Sharing stopped.");
+  if (sharing?.tabId === tabId) end(sharing, "Tab closed. The task stopped.");
 });
 chrome.tabs.onUpdated.addListener((tabId, change) => {
-  if (sharing?.tabId === tabId && (change.status === "loading" || change.url)) {
-    end(sharing, "Page changed. Share the new page to continue.");
+  const effect = navigationEffect(sharing, tabId, change);
+  if (effect === "wait") {
+    sharing.navigating = true;
+    sharing.documentId = undefined;
+  } else if (effect === "rebind") {
+    rebind(sharing).catch(error => end(sharing, error.message));
   }
 });
-window.addEventListener("pagehide", () => end(sharing, "Sharing stopped."));
+window.addEventListener("pagehide", () => end(sharing, "Stopped."));

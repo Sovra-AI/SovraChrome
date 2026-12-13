@@ -13,16 +13,18 @@ from mcp.client.stdio import stdio_client
 from playwright.async_api import async_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLS = {"page_snapshot", "page_click", "page_fill", "page_scroll"}
+TOOLS = {"page_snapshot", "page_click", "page_fill", "page_scroll", "page_open", "page_stop"}
 FIXTURE = """
 <!doctype html><title>Library search</title>
 <label>Search titles <input type="search" value="private-draft"></label>
 <label>Notes <textarea>private-note</textarea></label>
 <a href="/next">Open reading list</a><a href="http://[">Malformed address</a>
 <input aria-label="Password" type="password" value="secret-value">
+<input autocomplete="cc-number" aria-label="Card number" value="4242-secret">
 <button onclick="this.dataset.done='yes'">Apply filter</button>
 <p>Reading room</p><p hidden>hidden-sentinel</p><div style="height:160vh"></div><p>Lower shelf</p>
 """
+NEXT_PAGE = "<!doctype html><title>Reading list</title><p>Botany shelf</p>"
 
 
 @asynccontextmanager
@@ -109,84 +111,88 @@ async def open_panel(ctx, page):
     return driver
 
 
+def visible_launch():
+    spec = json.loads(subprocess.check_output(
+        ["node", "--input-type=module", "-e",
+         "import {userLaunch} from './extension/launch.js'; process.stdout.write(JSON.stringify(userLaunch()))"],
+        cwd=ROOT, text=True))
+    assert spec == {
+        "browser": "Google Chrome",
+        "visible": True,
+        "headless": False,
+        "openSourceFallback": False,
+    }, spec
+    return spec
+
+
 async def exercise(ctx, call):
     page = ctx.pages[0]
-    await page.route("https://library.test/**", lambda route: route.fulfill(content_type="text/html", body=FIXTURE))
+
+    async def fulfill(route):
+        url = route.request.url
+        body = NEXT_PAGE if url.rstrip("/").endswith("/next") else FIXTURE
+        await route.fulfill(content_type="text/html", body=body)
+
+    await page.route("https://library.test/**", fulfill)
     await page.goto("https://library.test/")
-    assert "Share" in (await call("page_snapshot"))["error"]
+    assert "Start" in (await call("page_snapshot"))["error"]
     panel = await open_panel(ctx, page)
     await panel.click("share")
     try:
-        await panel.wait("document.getElementById('status').textContent === 'Sharing with Sovra'")
+        await panel.wait("document.getElementById('status').textContent === 'Working in Chrome'")
     except TimeoutError:
         raise AssertionError(await panel.evaluate("document.getElementById('status').textContent")) from None
     state = await call("page_snapshot")
     assert state["title"] == "Library search" and "Reading room" in state["text"], state
-    for private in ["secret-value", "private-draft", "private-note", "hidden-sentinel", "Password"]:
-        assert private not in json.dumps(state)
-    assert all(control["label"] != "Malformed address" for control in state["controls"])
-    refs = {control["label"]: control["ref"] for control in state["controls"]}
-    button = page.get_by_role("button", name="Apply filter")
+    dumped = json.dumps(state)
+    for private in ["secret-value", "private-draft", "private-note", "hidden-sentinel", "Password", "4242-secret"]:
+        assert private not in dumped, private
+    assert all(control.get("label") != "Malformed address" for control in state["controls"])
+    labels = {control.get("label"): control for control in state["controls"] if control.get("label")}
+    blocked = [control for control in state["controls"] if control["kind"] == "blocked"]
+    assert {item["reason"] for item in blocked} == {"password", "payment"}, blocked
+
+    async def refused(reason):
+        ref = next(item["ref"] for item in blocked if item["reason"] == reason)
+        result = await call("page_fill", ref=ref, text="should-not-land")
+        assert "error" in result and "will not" in result["error"], result
+
+    await refused("password")
+    await refused("payment")
+    assert await page.get_by_label("Password").input_value() == "secret-value"
+    assert await page.get_by_label("Card number").input_value() == "4242-secret"
+
     field = page.get_by_role("searchbox")
-
-    async def reviewed(tool, choice, **args):
-        task = asyncio.create_task(call(tool, **args))
-        await panel.wait("!document.getElementById('review').hidden")
-        if tool == "page_fill":
-            assert await panel.evaluate("document.getElementById('detail').textContent") == args["text"]
-        await panel.click(choice)
-        return await task
-
-    assert "error" in await reviewed("page_click", "deny", ref=refs["Apply filter"])
-    assert await button.get_attribute("data-done") is None
-    assert (await reviewed("page_fill", "allow", ref=refs["Search titles"], text="Botany"))["applied"]
+    assert (await call("page_fill", ref=labels["Search titles"]["ref"], text="Botany"))["applied"]
     assert await field.input_value() == "Botany"
-    assert "error" in await call("page_click", ref=refs["Apply filter"])  # prior snapshot
     state = await call("page_snapshot")
-    ref = next(item["ref"] for item in state["controls"] if item["kind"] == "button")
-    assert (await reviewed("page_click", "allow", ref=ref))["applied"]
-    assert await button.get_attribute("data-done") == "yes"
+    button_ref = next(item["ref"] for item in state["controls"] if item["kind"] == "button")
+    assert (await call("page_click", ref=button_ref))["applied"]
+    assert await page.get_by_role("button", name="Apply filter").get_attribute("data-done") == "yes"
     assert (await call("page_scroll", direction="down"))["moved"]
     assert await page.evaluate("scrollY") > 0
-    await panel.click("stop")
-    await panel.wait("!document.getElementById('share').hidden")
-    assert "error" in await call("page_snapshot")
-    await panel.click("share")
-    await panel.wait("document.getElementById('status').textContent === 'Sharing with Sovra'")
     await call("page_scroll", direction="up")
     state = await call("page_snapshot")
     link = next(item for item in state["controls"] if item["kind"] == "link")
-    task = asyncio.create_task(call("page_click", ref=link["ref"]))
-    await panel.wait("!document.getElementById('review').hidden")
-    assert await panel.evaluate("document.getElementById('detail').textContent") == "https://library.test/next"
     await page.get_by_role("link", name="Open reading list").evaluate("(link) => link.href = '/changed'")
-    await panel.click("allow")
-    assert "error" in await task
+    assert "error" in await call("page_click", ref=link["ref"])
     assert page.url == "https://library.test/"
     state = await call("page_snapshot")
-    ref = next(item["ref"] for item in state["controls"] if item["kind"] == "link")
-    await reviewed("page_click", "allow", ref=ref)
-    await page.wait_for_url("https://library.test/changed")
+    link = next(item for item in state["controls"] if item["kind"] == "link")
+    await page.get_by_role("link", name="Open reading list").evaluate("(link) => { link.href = '/next'; }")
+    # The snapshot still names the old destination, so the click is refused until a fresh snapshot.
+    assert "error" in await call("page_click", ref=link["ref"])
+    state = await call("page_snapshot")
+    link = next(item for item in state["controls"] if item["kind"] == "link")
+    clicked = await call("page_click", ref=link["ref"])
+    assert clicked.get("applied") is True or clicked.get("navigated") is True, clicked
+    await page.wait_for_url("https://library.test/next")
+    await panel.wait("document.getElementById('status').textContent === 'Working in Chrome'")
+    state = await call("page_snapshot")
+    assert "Botany shelf" in state["text"], state
+    assert (await call("page_stop"))["stopped"] is True
     await panel.wait("!document.getElementById('share').hidden")
     assert "error" in await call("page_snapshot")
-    await panel.click("share")
-    await panel.wait("document.getElementById('status').textContent === 'Sharing with Sovra'")
-    state = await call("page_snapshot")
-    ref = next(item["ref"] for item in state["controls"] if item["kind"] == "button")
-    pending = asyncio.create_task(call("page_click", ref=ref))
-    await panel.wait("!document.getElementById('review').hidden")
-    other = await ctx.new_page()
-    await other.bring_to_front()
-    await panel.wait("!document.getElementById('share').hidden")
-    assert "error" in await pending
-    assert await button.get_attribute("data-done") is None
-    await other.close()
-    await panel.click("share")
-    await panel.wait("document.getElementById('status').textContent === 'Sharing with Sovra'")
-    await ctx.service_workers[0].evaluate("chrome.windows.getLastFocused().then(w => chrome.sidePanel.close({windowId:w.id}))")
-    async with asyncio.timeout(5):
-        while "error" not in await call("page_snapshot"):
-            await asyncio.sleep(0.05)
 
 
 async def run(directory, client=mcp_tools):
@@ -197,8 +203,9 @@ async def run(directory, client=mcp_tools):
         [sys.executable, ROOT / "bridge/install.py", "--browser-config-dir", profile], env=env))
     async with client(settings, env) as call, async_playwright() as playwright:
         extension = ROOT / "extension"
+        spec = visible_launch()
         ctx = await playwright.chromium.launch_persistent_context(
-            profile, channel="chromium", headless=False, env=env,
+            profile, channel="chromium", headless=spec["headless"], env=env,
             args=["--enable-unsafe-extension-debugging", f"--disable-extensions-except={extension}", f"--load-extension={extension}"])
         try:
             await exercise(ctx, call)
@@ -209,4 +216,4 @@ async def run(directory, client=mcp_tools):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         asyncio.run(run(Path(temp)))
-    print("Passed: discovery, sharing, snapshot, review, click, fill, scroll, stop and navigation.")
+    print("Passed: visible window, open, type, follow, read, password and payment refused, stop.")

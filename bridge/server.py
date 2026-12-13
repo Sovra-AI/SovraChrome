@@ -48,7 +48,7 @@ class Browser:
 
     async def call(self, action, **args):
         if not self.writer:
-            raise ValueError("Open the Sovra extension on a page and choose Share this page.")
+            raise ValueError("Press Start in the Sovra Chrome panel, then ask again.")
         if self.pending:
             raise ValueError("A browser action is already in progress.")
         request_id = uuid4().hex
@@ -107,14 +107,26 @@ async def page_scroll(direction: Literal["up", "down"]) -> dict:
 
 @mcp.tool()
 async def page_click(ref: Ref) -> dict:
-    """Ask the user in Chrome to click a visible link or button from the latest snapshot."""
+    """Click a visible link or button from the latest snapshot in the visible Chrome window. Does not ask again. Refuses password and payment controls."""
     return await browser.call("click", ref=ref)
 
 
 @mcp.tool()
 async def page_fill(ref: Ref, text: Text) -> dict:
-    """Ask the user in Chrome to replace an ordinary text field's contents. Does not press Enter."""
+    """Replace an ordinary text or search field in the visible Chrome window. Does not press Enter, and does not fill a password or payment field."""
     return await browser.call("fill", ref=ref, text=text)
+
+
+@mcp.tool()
+async def page_open(url: Annotated[str, Field(min_length=1, max_length=2000)]) -> dict:
+    """Open an http or https address in the same visible Chrome window. The task continues on that page."""
+    return await browser.call("open", url=url)
+
+
+@mcp.tool()
+async def page_stop() -> dict:
+    """Stop the Chrome task. The window stays open."""
+    return await browser.call("stop")
 
 
 if __name__ == "__main__":
